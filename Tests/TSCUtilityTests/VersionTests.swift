@@ -45,6 +45,39 @@ class VersionTests: XCTestCase {
         )
     }
 
+    func testStrictSemVerIdentifierValidation() {
+        let invalid = [
+            "01.2.3", "1.02.3", "1.2.03", "00.0.0",
+            "1.2.3-", "1.2.3-.alpha", "1.2.3-alpha.", "1.2.3-alpha..x",
+            "1.2.3-01", "1.2.3-alpha.00", "1.2.3-012345678901234567890123456789",
+            "1.2.3+", "1.2.3+.meta", "1.2.3+meta.", "1.2.3+meta..data",
+        ]
+        for input in invalid {
+            XCTAssertThrowsError(try Version(versionString: input), input)
+            XCTAssertNotNil(Version(input), input)
+            XCTAssertNoThrow(try Version(versionString: input, usesLenientParsing: true), input)
+        }
+
+        XCTAssertThrowsError(try Version(versionString: "01.2.3")) { error in
+            guard case VersionError.leadingZeroVersionCoreIdentifiers(["01", "2", "3"]) = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertThrowsError(try Version(versionString: "1.2.3-alpha.01")) { error in
+            guard case VersionError.leadingZeroPrereleaseIdentifiers(["alpha", "01"]) = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+
+        let valid = [
+            "0.0.0", "1.2.3-0", "1.2.3-alpha.0", "1.2.3-01alpha", "1.2.3-01-",
+            "1.2.3-123456789012345678901234567890", "1.2.3+001", "1.2.3-alpha.0+00.012",
+        ]
+        for input in valid {
+            XCTAssertEqual(try Version(versionString: input).description, input)
+        }
+    }
+
     func testVersionThrowingInitialization() {
 
         // MARK: Well-formed version core
@@ -319,8 +352,9 @@ class VersionTests: XCTestCase {
         XCTAssertNoThrow(try Version(versionString: "55.89-beta.1", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "55.89-beta.1", usesLenientParsing: true), Version(55, 89, 0, prereleaseIdentifiers: ["beta", "1"]))
 
-        XCTAssertNoThrow(try Version(versionString: "89.144.233-a.whole..lot.of.pre-release.identifiers"))
-        XCTAssertEqual(try! Version(versionString: "89.144.233-a.whole..lot.of.pre-release.identifiers"), Version(89, 144, 233, prereleaseIdentifiers: ["a", "whole", "", "lot", "of", "pre-release", "identifiers"]))
+        XCTAssertThrowsError(try Version(versionString: "89.144.233-a.whole..lot.of.pre-release.identifiers")) { error in
+            guard case VersionError.emptyPrereleaseIdentifiers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
 
         XCTAssertNoThrow(try Version(versionString: "89.144.233-a.whole..lot.of.pre-release.identifiers", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "89.144.233-a.whole..lot.of.pre-release.identifiers", usesLenientParsing: true), Version(89, 144, 233, prereleaseIdentifiers: ["a", "whole", "", "lot", "of", "pre-release", "identifiers"]))
@@ -328,8 +362,9 @@ class VersionTests: XCTestCase {
         XCTAssertNoThrow(try Version(versionString: "89.144-a.whole..lot.of.pre-release.identifiers", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "89.144-a.whole..lot.of.pre-release.identifiers", usesLenientParsing: true), Version(89, 144, 0, prereleaseIdentifiers: ["a", "whole", "", "lot", "of", "pre-release", "identifiers"]))
 
-        XCTAssertNoThrow(try Version(versionString: "144.233.377-"))
-        XCTAssertEqual(try! Version(versionString: "144.233.377-"), Version(144, 233, 377, prereleaseIdentifiers: [""]))
+        XCTAssertThrowsError(try Version(versionString: "144.233.377-")) { error in
+            guard case VersionError.emptyPrereleaseIdentifiers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
 
         XCTAssertNoThrow(try Version(versionString: "144.233.377-", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "144.233.377-", usesLenientParsing: true), Version(144, 233, 377, prereleaseIdentifiers: [""]))
@@ -520,8 +555,9 @@ class VersionTests: XCTestCase {
         XCTAssertNoThrow(try Version(versionString: "0.0+some-metadata", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "0.0+some-metadata", usesLenientParsing: true), Version(0, 0, 0, buildMetadataIdentifiers: ["some-metadata"]))
 
-        XCTAssertNoThrow(try Version(versionString: "4181.6765.10946+more.meta..more.data"))
-        XCTAssertEqual(try! Version(versionString: "4181.6765.10946+more.meta..more.data"), Version(4181, 6765, 10946, buildMetadataIdentifiers: ["more", "meta", "", "more", "data"]))
+        XCTAssertThrowsError(try Version(versionString: "4181.6765.10946+more.meta..more.data")) { error in
+            guard case VersionError.emptyBuildMetadataIdentifiers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
 
         XCTAssertNoThrow(try Version(versionString: "4181.6765.10946+more.meta..more.data", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "4181.6765.10946+more.meta..more.data", usesLenientParsing: true), Version(4181, 6765, 10946, buildMetadataIdentifiers: ["more", "meta", "", "more", "data"]))
@@ -538,8 +574,9 @@ class VersionTests: XCTestCase {
         XCTAssertNoThrow(try Version(versionString: "6765.10946+-a-very--long---build-----metadata--------identifier-------------with---------------------many----------------------------------hyphens-------------------------------------------------------", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "6765.10946+-a-very--long---build-----metadata--------identifier-------------with---------------------many----------------------------------hyphens-------------------------------------------------------", usesLenientParsing: true), Version(6765, 10946, 0, buildMetadataIdentifiers: ["-a-very--long---build-----metadata--------identifier-------------with---------------------many----------------------------------hyphens-------------------------------------------------------"]))
 
-        XCTAssertNoThrow(try Version(versionString: "10946.17711.28657+"))
-        XCTAssertEqual(try! Version(versionString: "10946.17711.28657+"), Version(10946, 17711, 28657, buildMetadataIdentifiers: [""]))
+        XCTAssertThrowsError(try Version(versionString: "10946.17711.28657+")) { error in
+            guard case VersionError.emptyBuildMetadataIdentifiers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
 
         XCTAssertNoThrow(try Version(versionString: "10946.17711.28657+", usesLenientParsing: true))
         XCTAssertEqual(try! Version(versionString: "10946.17711.28657+", usesLenientParsing: true), Version(10946, 17711, 28657, buildMetadataIdentifiers: [""]))

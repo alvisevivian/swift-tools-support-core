@@ -64,9 +64,25 @@ public enum VersionError: Error, CustomStringConvertible {
     /// Some or all of the build metadata identifiers contain characters other than alpha-numerics and hyphens.
     /// - Parameter identifiers: The build metadata identifiers in the version string.
     case nonAlphaNumerHyphenalBuildMetadataIdentifiers(_ identifiers: [String])
+    /// One or more version core identifiers have leading zeroes in strict mode.
+    case leadingZeroVersionCoreIdentifiers(_ identifiers: [String])
+    /// A pre-release identifier is empty in strict mode.
+    case emptyPrereleaseIdentifiers(_ identifiers: [String])
+    /// One or more numeric pre-release identifiers have leading zeroes in strict mode.
+    case leadingZeroPrereleaseIdentifiers(_ identifiers: [String])
+    /// A build metadata identifier is empty in strict mode.
+    case emptyBuildMetadataIdentifiers(_ identifiers: [String])
 
     public var description: String {
         switch self {
+        case let .leadingZeroVersionCoreIdentifiers(identifiers):
+            return "leading zeroes in version core '\(identifiers.joined(separator: "."))'"
+        case let .emptyPrereleaseIdentifiers(identifiers):
+            return "empty identifiers in pre-release '\(identifiers.joined(separator: "."))'"
+        case let .leadingZeroPrereleaseIdentifiers(identifiers):
+            return "leading zeroes in numeric pre-release identifiers '\(identifiers.joined(separator: "."))'"
+        case let .emptyBuildMetadataIdentifiers(identifiers):
+            return "empty identifiers in build metadata '\(identifiers.joined(separator: "."))'"
         case let .nonASCIIVersionString(versionString):
             return "non-ASCII characters in version string '\(versionString)'"
         case let .invalidVersionCoreIdentifiersCount(identifiers, usesLenientParsing):
@@ -100,9 +116,13 @@ extension Version {
     /// Creates a version from the given string.
     /// - Parameters:
     ///   - versionString: The string to create the version from.
-    ///   - usesLenientParsing: A Boolean value indicating whether or not the version string should be parsed leniently. If `true`, then the patch version is assumed to be `0` if it's not provided in the version string; otherwise, the parsing strictly follows the Semantic Versioning 2.0.0 rules. This value defaults to `false`.
+    ///   - usesLenientParsing: A Boolean value indicating whether or not the version string should be parsed leniently. If `true`, then the patch version is assumed to be `0` if it's not provided in the version string, and the historical permissive identifier parsing is retained; otherwise, the parsing strictly follows the Semantic Versioning 2.0.0 rules. This value defaults to `false`.
     /// - Throws: A `VersionError` instance if the `versionString` doesn't follow [SemVer 2.0.0](https://semver.org).
     public init(versionString: String, usesLenientParsing: Bool = false) throws {
+        try self.init(versionString: versionString, usesLenientParsing: usesLenientParsing, validatesStrictIdentifiers: !usesLenientParsing)
+    }
+
+    private init(versionString: String, usesLenientParsing: Bool, validatesStrictIdentifiers: Bool) throws {
         // SemVer 2.0.0 allows only ASCII alphanumerical characters and "-" in the version string, except for "." and "+" as delimiters. ("-" is used as a delimiter between the version core and pre-release identifiers, but it's allowed within pre-release and metadata identifiers as well.)
         // Alphanumerics check will come later, after each identifier is split out (i.e. after the delimiters are removed).
         guard versionString.allSatisfy(\.isASCII) else {
@@ -130,6 +150,10 @@ extension Version {
             throw VersionError.nonNumericalOrEmptyVersionCoreIdentifiers(versionCoreIdentifiers.map { String($0) })
         }
 
+        if validatesStrictIdentifiers && versionCoreIdentifiers.contains(where: { $0.count > 1 && $0.first == "0" }) {
+            throw VersionError.leadingZeroVersionCoreIdentifiers(versionCoreIdentifiers.map { String($0) })
+        }
+
         self.major = major
         self.minor = minor
         self.patch = patch
@@ -139,6 +163,14 @@ extension Version {
             let prereleaseIdentifiers = versionString[prereleaseStartIndex..<(metadataDelimiterIndex ?? versionString.endIndex)].split(separator: ".", omittingEmptySubsequences: false)
             guard prereleaseIdentifiers.allSatisfy( { $0.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) } ) else {
                 throw VersionError.nonAlphaNumerHyphenalPrereleaseIdentifiers(prereleaseIdentifiers.map { String($0) })
+            }
+            if validatesStrictIdentifiers {
+                if prereleaseIdentifiers.contains(where: \.isEmpty) {
+                    throw VersionError.emptyPrereleaseIdentifiers(prereleaseIdentifiers.map { String($0) })
+                }
+                if prereleaseIdentifiers.contains(where: { $0.count > 1 && $0.first == "0" && $0.allSatisfy(\.isNumber) }) {
+                    throw VersionError.leadingZeroPrereleaseIdentifiers(prereleaseIdentifiers.map { String($0) })
+                }
             }
             self.prereleaseIdentifiers = prereleaseIdentifiers.map { String($0) }
         } else {
@@ -150,6 +182,9 @@ extension Version {
             let buildMetadataIdentifiers = versionString[metadataStartIndex...].split(separator: ".", omittingEmptySubsequences: false)
             guard buildMetadataIdentifiers.allSatisfy( { $0.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) } ) else {
                 throw VersionError.nonAlphaNumerHyphenalBuildMetadataIdentifiers(buildMetadataIdentifiers.map { String($0) })
+            }
+            if validatesStrictIdentifiers && buildMetadataIdentifiers.contains(where: \.isEmpty) {
+                throw VersionError.emptyBuildMetadataIdentifiers(buildMetadataIdentifiers.map { String($0) })
             }
             self.buildMetadataIdentifiers = buildMetadataIdentifiers.map { String($0) }
         } else {
@@ -237,7 +272,8 @@ extension Version: LosslessStringConvertible {
     /// Initializes a version struct with the provided version string.
     /// - Parameter version: A version string to use for creating a new version struct.
     public init?(_ versionString: String) {
-        try? self.init(versionString: versionString)
+        // Preserve the established behavior of the legacy nonthrowing and string-literal initializers.
+        try? self.init(versionString: versionString, usesLenientParsing: false, validatesStrictIdentifiers: false)
     }
 }
 
